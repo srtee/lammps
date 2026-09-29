@@ -48,6 +48,8 @@ class ElectrodeVector : public Fix {
   bool get_hardnessflag() const { return hardnessflag; }
   bool get_kspaceflag() const { return kspaceflag; }
   class ElectrodeKSpace *get_electrode_kspace() const { return electrode_kspace; }
+  void refresh_kspace();    // re-bind kspace/g_ewald after fix tune/kspace swaps the style
+  int kspace_version() const { return kspace_version_; }
   int igroup, source_group;
   bool buffers_stale; // for ElVecIntel
 
@@ -69,6 +71,7 @@ class ElectrodeVector : public Fix {
   bool hardnessflag;
   bool kspaceflag;
   class ElectrodeKSpace *electrode_kspace;
+  int kspace_version_;    // bumped whenever electrode_kspace/g_ewald is re-bound
 
  private:
   bigint ngroup;

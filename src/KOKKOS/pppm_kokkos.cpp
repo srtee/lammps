@@ -304,6 +304,56 @@ void PPPMKokkos<DeviceType>::init()
 }
 
 /* ----------------------------------------------------------------------
+   reset grid after a kspace settings change: mirror of the grid setup
+   sequence in init().  The base PPPM::reset_grid() cannot be used b/c it
+   calls the base compute_rho_coeff() on host-only arrays this class never
+   builds, and dereferences the persistent base gc which init() deletes.
+------------------------------------------------------------------------- */
+
+template<class DeviceType>
+void PPPMKokkos<DeviceType>::reset_grid()
+{
+  deallocate();
+  if (peratom_allocate_flag) deallocate_peratom();
+  if (group_allocate_flag) deallocate_groups();
+
+  set_grid_local();
+
+  // set appropriately cast shifts
+  shift_kk = static_cast<KK_FLOAT>(shift);
+  shiftone_kk = static_cast<KK_FLOAT>(shiftone);
+
+  gc = new Grid3dKokkos<DeviceType>(lmp,world,nx_pppm,ny_pppm,nz_pppm);
+  gc->set_distance(0.5*neighbor->skin + qdist);
+  gc->set_stencil_atom(-nlower,nupper);
+  gc->set_shift_atom(shiftatom_lo,shiftatom_hi);
+  gc->set_zfactor(slab_volfactor);
+
+  gc->setup_grid(nxlo_in,nxhi_in,nylo_in,nyhi_in,nzlo_in,nzhi_in,
+                 nxlo_out,nxhi_out,nylo_out,nyhi_out,nzlo_out,nzhi_out);
+
+  int tmp1,tmp2;
+  gc->setup_comm(tmp1,tmp2);
+  if (!overlap_allowed && !gc->ghost_adjacent())
+    error->all(FLERR,"PPPM grid stencil extends beyond nearest neighbor processor");
+  delete gc;
+  gc = nullptr;
+
+  allocate();
+
+  // pre-compute Green's function denomiator expansion
+  // pre-compute 1d charge distribution coefficients
+
+  compute_gf_denom();
+  compute_rho_coeff();
+
+  k_rho_coeff.modify_host();
+  k_rho_coeff.template sync<DeviceType>();
+
+  setup();
+}
+
+/* ----------------------------------------------------------------------
    adjust PPPM coeffs, called initially and whenever volume has changed
 ------------------------------------------------------------------------- */
 

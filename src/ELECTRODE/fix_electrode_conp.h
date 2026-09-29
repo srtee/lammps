@@ -68,6 +68,7 @@ class FixElectrodeConp : public Fix {
   virtual ElectrodeCG *new_cg_solver();
   // KK variant builds an ElectrodeInvKokkos here; base builds the host solver
   virtual ElectrodeInv *new_inv_solver();
+  virtual void rebuild_matrix();    // rebuild kspace-derived matrix + solver (fix tune/kspace)
 
   // atomvec-based tracking of electrode atoms
   int pack_exchange(int, double *) override;

@@ -571,58 +571,56 @@ void FixElectrodeConp::init()
     delete[] iskip_mat;    // etypes path builds its own skip arrays
     memory->destroy(ijskip_mat);
     request_etypes_neighlists();
+    return;
+  }
+  auto elec_type = std::vector<int>(ntypes + 1, 0);
+  int *type = atom->type;
+  for (int i = 0; i < atom->nlocal; i++)
+    if (mask[i] & groupbit) elec_type[type[i]] = 1;
+  MPI_Allreduce(MPI_IN_PLACE, elec_type.data(), ntypes + 1, MPI_INT, MPI_SUM, world);
+  for (int itype = 1; itype <= ntypes; ++itype) {
+    iskip_mat[itype] = !elec_type[itype];
+    for (int jtype = 1; jtype <= ntypes; ++jtype)
+      ijskip_mat[itype][jtype] = (!elec_type[itype] || !elec_type[jtype]) ? 1 : 0;
+  }
+  // matrix path: occasional full newton-off list so the owner of
+  // electrode row i sees every partner j within cutoff (enabler for
+  // row-sharded matrix builds)
+  // cg path: the mat list doubles as elec_vector's pair list; it must be
+  // perpetual (built each step) and half (pair_contribution assumes one
+  // traversal per unordered pair)
+  if (matrix_algo) {
+    auto *Req = neighbor->add_request(this, NeighConst::REQ_OCCASIONAL | NeighConst::REQ_FULL |
+                                                 NeighConst::REQ_NEWTON_OFF);
+    Req->set_skip(iskip_mat, ijskip_mat);
+    Req->set_id(1);
+    if (intelflag) Req->enable_intel();
   } else {
-    auto elec_type = std::vector<int>(ntypes + 1, 0);
-    int *mask = atom->mask;
-    int *type = atom->type;
-    for (int i = 0; i < atom->nlocal; i++)
-      if (mask[i] & groupbit) elec_type[type[i]] = 1;
-    MPI_Allreduce(MPI_IN_PLACE, elec_type.data(), ntypes + 1, MPI_INT, MPI_SUM, world);
-    for (int itype = 1; itype <= ntypes; ++itype) {
-      iskip_mat[itype] = !elec_type[itype];
-      for (int jtype = 1; jtype <= ntypes; ++jtype)
-        ijskip_mat[itype][jtype] = (!elec_type[itype] || !elec_type[jtype]) ? 1 : 0;
+    auto *Req = neighbor->add_request(this);
+    Req->set_skip(iskip_mat, ijskip_mat);
+    Req->set_id(1);
+    if (intelflag) Req->enable_intel();
+  }
+  if ((need_elec_vector && cg_device_needs_full_list()) || device_mat_inv()) {
+    // device matvec (device-CG or device-resident mat_inv): perpetual
+    // type-skipped full newton-off list. Rows are electrode types only
+    // (~8x fewer pair iterations than a full list); columns are ANY type
+    // -- the b-assembly kernel sums electrolyte neighbors of electrode
+    // atoms, so an electrode-electrode column filter (as the matrix list
+    // uses) would drop every electrode-electrolyte pair term. NPairSkipKokkos
+    // builds it on device from the pair style's own full list; the kernel
+    // still filters rows by group mask.
+    int *iskip_cg = new int[ntypes + 1];
+    int **ijskip_cg;
+    memory->create(ijskip_cg, ntypes + 1, ntypes + 1, "fixelectrode:ijskip_cg");
+    for (int itype = 0; itype <= ntypes; ++itype) {
+      iskip_cg[itype] = !elec_type[itype];
+      for (int jtype = 0; jtype <= ntypes; ++jtype)
+        ijskip_cg[itype][jtype] = !elec_type[itype];
     }
-    // matrix path: occasional full newton-off list so the owner of
-    // electrode row i sees every partner j within cutoff (enabler for
-    // row-sharded matrix builds)
-    // cg path: the mat list doubles as elec_vector's pair list; it must be
-    // perpetual (built each step) and half (pair_contribution assumes one
-    // traversal per unordered pair)
-    if (matrix_algo) {
-      auto *Req = neighbor->add_request(this, NeighConst::REQ_OCCASIONAL |
-                                                  NeighConst::REQ_FULL |
-                                                  NeighConst::REQ_NEWTON_OFF);
-      Req->set_skip(iskip_mat, ijskip_mat);
-      Req->set_id(1);
-      if (intelflag) Req->enable_intel();
-    } else {
-      auto *Req = neighbor->add_request(this);
-      Req->set_skip(iskip_mat, ijskip_mat);
-      Req->set_id(1);
-      if (intelflag) Req->enable_intel();
-    }
-    if ((need_elec_vector && cg_device_needs_full_list()) || device_mat_inv()) {
-      // device matvec (device-CG or device-resident mat_inv): perpetual
-      // type-skipped full newton-off list. Rows are electrode types only
-      // (~8x fewer pair iterations than a full list); columns are ANY type
-      // -- the b-assembly kernel sums electrolyte neighbors of electrode
-      // atoms, so an electrode-electrode column filter (as the matrix list
-      // uses) would drop every electrode-electrolyte pair term. NPairSkipKokkos
-      // builds it on device from the pair style's own full list; the kernel
-      // still filters rows by group mask.
-      int *iskip_cg = new int[ntypes + 1];
-      int **ijskip_cg;
-      memory->create(ijskip_cg, ntypes + 1, ntypes + 1, "fixelectrode:ijskip_cg");
-      for (int itype = 0; itype <= ntypes; ++itype) {
-        iskip_cg[itype] = !elec_type[itype];
-        for (int jtype = 0; jtype <= ntypes; ++jtype)
-          ijskip_cg[itype][jtype] = !elec_type[itype];
-      }
-      auto *ReqKK = neighbor->add_request(this, NeighConst::REQ_FULL | NeighConst::REQ_NEWTON_OFF);
-      ReqKK->set_skip(iskip_cg, ijskip_cg);
-      ReqKK->set_id(4);
-    }
+    auto *ReqKK = neighbor->add_request(this, NeighConst::REQ_FULL | NeighConst::REQ_NEWTON_OFF);
+    ReqKK->set_skip(iskip_cg, ijskip_cg);
+    ReqKK->set_id(4);
   }
 }
 
@@ -972,6 +970,77 @@ void FixElectrodeConp::update_charges()
   // the sync stalled GPU pipelining and hid latency rather than work).
   update_time += MPI_Wtime() - start;
 }
+/* ---------------------------------------------------------------------- */
+
+void FixElectrodeConp::rebuild_matrix()
+{
+  if (!matrix_algo) return;    // CG re-binds the kspace pointer every matvec
+
+  if ((read_inv || read_mat) && (comm->me == 0))
+    utils::logmesg(lmp, "Rebuilding matrix from current kspace settings "
+                        "(overrides matrix read from file)\n");
+
+  // rebuild the elastance with the current kspace/pair settings, then
+  // reconstruct the solver from it (mirrors the setup() sequence)
+  gather_list_iele();
+  if (matrix != nullptr) memory->destroy(matrix);
+  memory->create(matrix, ngroup, ngroup, "fix_electrode:matrix");
+  // re-establish consistent neighbor state: neighbor requests are consumed by
+  // every Neighbor::init(); force->init() re-inits pair+kspace, modify->init()
+  // re-adds this fix's requests, neighbor->init() recreates the lists
+  force->init();
+  modify->init();
+  neighbor->init();
+  // re-acquire the matrix list by ownership: Neighbor::init_pair() dispatches
+  // init_list() only for requests in the original index range and later
+  // re-inits can reorder or drop them, so scan the recreated list set
+  for (int i = 0; i < neighbor->nlist; i++) {
+    auto *nl = neighbor->lists[i];
+    if (nl->occasional && nl->requestor_type == NeighList::FIX && nl->requestor == (void *) this) {
+      mat_neighlist = nl;
+      break;
+    }
+  }
+  if (mat_neighlist == nullptr) error->all(FLERR, "fix electrode could not re-acquire its matrix neighbor list");
+  neighbor->build_one(mat_neighlist);    // matrix list is occasional
+  auto array_compute = std::make_unique<ElectrodeMatrix>(lmp, igroup, eta);
+  array_compute->setup(electrode_taglist->get_tag_to_iele(), pair, mat_neighlist, pairflag);
+  if (etapropflag) array_compute->setup_eta(eta_index);
+  if (tfflag) array_compute->setup_tf(tf_types);
+  if (hardnessflag) array_compute->setup_hardness(hardness_index);
+  array_compute->compute_array(matrix, timer_flag);
+
+  // construct the replacement solver, mirroring setup(): discard the old
+  // instance first, build the accelerator-matched solver via the factory
+  // (KK variant -> ElectrodeInvKokkos), and refresh the exchange bound
+  delete charge_solver;
+  charge_solver = nullptr;
+  switch (algo) {
+    case Algo::MATRIX_INV: {
+      auto *inv = new_inv_solver();
+      inv->set_elastance(ngroup, matrix, timer_flag, fragment_iele);
+      inv->setup_solver(groupbit, electrode_taglist->get_tag_to_iele(), group_bits, ffield,
+                        timer_flag);
+      charge_solver = inv;
+      break;
+    }
+    case Algo::MATRIX_CG: {
+      auto *mat_cg = new ElectrodeMatCG(lmp);
+      mat_cg->set_elastance(ngroup, matrix);
+      mat_cg->setup_solver(cg_threshold, electrode_taglist->get_tag_to_iele(), predictor_cols);
+      charge_solver = mat_cg;
+      break;
+    }
+    default:
+      break;
+  }
+  charge_solver->update_solver(taglist_local, iele_to_group_local);
+  maxexchange = charge_solver->pack_row_size() + 1;
+  if (qtotal_var_style == VarStyle::CONST) charge_solver->set_constraint(qtotal);
+  // `matrix` stays allocated (setup() keeps it alive; the solver owns its copy)
+  update_charges();    // re-solve so charges match the rebuilt matrix
+}
+
 
 /* ---------------------------------------------------------------------- */
 

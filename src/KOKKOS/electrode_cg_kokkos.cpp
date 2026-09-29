@@ -102,6 +102,7 @@ std::vector<double> ElectrodeCGKokkos<DeviceType>::ele_ele_interaction(
 
   // 1. charges -> atoms (host) -> device; forward_comm fills ghosts
   fix->set_charges(q_ele_in);
+  check_kspace_refresh();    // fix tune/kspace may have re-created the kspace since the last matvec
 
   const int nele_local = nele;
   if ((int) d_out.extent(0) < nele_local)
@@ -146,6 +147,10 @@ std::vector<double> ElectrodeCGKokkos<DeviceType>::ele_ele_interaction(
   }
 
   if (dev_vec->get_kspaceflag()) {
+    // re-cast in case the kspace object was swapped (fix tune/kspace)
+    kspace_kk = dynamic_cast<PPPMElectrodeKokkos<DeviceType> *>(dev_vec->get_electrode_kspace());
+    if (kspace_kk == nullptr)
+      error->all(FLERR, "KSpace style does not implement the ELECTRODE device vector path");
     kspace_kk->compute_vector_nele(d_out, d_imap, sensor_grpbit, source_grpbit, invert_source);
     double *corr_scratch;
     memory->create(corr_scratch, atom->nmax, "electrode/cg/kk:corr_scratch");

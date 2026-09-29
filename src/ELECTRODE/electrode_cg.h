@@ -82,6 +82,8 @@ private:
   std::vector<std::vector<double>> macro_capacitance, macro_elastance;
   std::vector<std::vector<double>> sd_vectors;    // evscale * x_g, x_g = unconstrained solve of M x = evscale e_g
   std::vector<double> sb_charges, applied_psi;
+  void check_kspace_refresh();    // re-bind kspace + drop g_ewald-dependent caches
+  int kspace_version_seen;
 
  private:
   void compute_macro_calibration();

@@ -44,6 +44,7 @@ ElectrodeCG::ElectrodeCG(LAMMPS *lmp, FixElectrodeConp *fix) : Pointers(lmp), Ch
                       // derives it from an auxiliary electrolyte-only solve
   vac_cap = 0.;
   nstep = ncall = 0;
+  kspace_version_seen = -1;
   nmax = 0;
   memory->create(potential_i, nmax, "ElectrodeCG:potential_i");
   elyt_step = -1;
@@ -276,11 +277,26 @@ void ElectrodeCG::predict_q()
    Calculate ele ele interaction by calling ElectrodeVector and translate
    from nlocal indices to local electrode indices
 ------------------------------------------------------------------------- */
+/* ----------------------------------------------------------------------
+   Re-bind the kspace pointer if it changed mid-run (fix tune/kspace) and
+   drop the caches derived from the old one: the macro calibration (sd
+   vectors) and sb charges are g_ewald-geometry dependent.
+------------------------------------------------------------------------- */
+
+void ElectrodeCG::check_kspace_refresh()
+{
+  elec_vec->refresh_kspace();
+  if (elec_vec->kspace_version() == kspace_version_seen) return;
+  kspace_version_seen = elec_vec->kspace_version();
+  macro_computed = false;
+  sb_stale = true;
+}
 
 std::vector<double> ElectrodeCG::ele_ele_interaction(const std::vector<double> &q_vec)
 {
   MPI_Barrier(world);
   double mult_start = MPI_Wtime();
+  check_kspace_refresh();
   fix->set_charges(q_vec);
   if (atom->nmax > nmax) {
     memory->destroy(potential_i);
