@@ -1434,12 +1434,15 @@ int FixElectrodeConp::pack_exchange(int i, double *buf)
 
 int FixElectrodeConp::unpack_exchange(int nlocal, double *buf)
 {
+  int n = 0;
   if (atom->mask[nlocal] & groupbit) {    // this should work
     nlocalele_outdated = 1;
     nlocalele++;    // increment nlocalele if we are unpacking a particle
-    if (charge_solver != nullptr) charge_solver->unpack_row(nlocal, buf);
+    // return the number of doubles consumed: the avec exchange loop advances
+    // through the buffer by the summed return values (AtomVec::unpack_exchange)
+    if (charge_solver != nullptr) n = charge_solver->unpack_row(nlocal, buf);
   }
-  return 0;
+  return n;
 }
 
 /* ----------------------------------------------------------------------

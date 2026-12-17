@@ -40,7 +40,7 @@ class ChargeSolver {
   // Default no-op: only matrix algorithms hold rows. Return the number of
   // doubles packed (0 for non-electrode atoms and non-matrix solvers).
   virtual int pack_row(int, double *) { return 0; }
-  virtual int unpack_row(int, const double *) {}
+  virtual int unpack_row(int, const double *) { return 0; }
   virtual int pack_row_size() { return 0; }
   // device-resident mat_inv lane: scatter the solver's device qvec into the
   // atom device array (taglist order via the solver's imap). Default no-op:

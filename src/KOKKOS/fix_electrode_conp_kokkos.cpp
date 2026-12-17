@@ -43,18 +43,19 @@ FixElectrodeConpKokkos<DeviceType>::FixElectrodeConpKokkos(class LAMMPS *lmp, in
   // the base constructor already created host ElectrodeVector objects unless
   // intelflag matched "/intel"; mark ourselves so a future device vector
   // implementation can swap in here (K2/K3)
-  if constexpr (!std::is_same_v<DeviceType, LMPHostType>) {
-    if (device_solve) {
-      // keep ghost charges, atom migration, and sorting on the device: the
-      // host fallbacks force a full atom-array host<->device sync every
-      // reneighboring step. The host-solver lane (device off) keeps the
-      // legacy host exchange: its per-step host q writes require the host
-      // to stay the q authority (same discipline as fix qeq/reaxff/kk)
-      forward_comm_device = 1;
-      exchange_comm_device = 1;
-      sort_device = 1;
-    }
-  }
+  // keep ghost charges, atom migration, and sorting on the device: the host
+  // fallbacks force a full atom-array host<->device sync every reneighboring
+  // step. Both solve lanes keep q current on the device between force
+  // computations -- set_charges() pulls Q before the host-solve write and
+  // republishes it through device_charge_sync() -- so the device
+  // exchange/sort pipeline is safe in the host-solver lanes as well (the
+  // same discipline as fix qeq/reaxff/kk, which runs device exchange with
+  // targeted host q writes). On CPU-only Kokkos builds the device path
+  // degenerates to the host path, so the flags only silence the fallback
+  // warnings there.
+  forward_comm_device = 1;
+  exchange_comm_device = 1;
+  sort_device = 1;
 }
 
 template<class DeviceType>
