@@ -127,6 +127,7 @@ void EwaldElectrode::init()
   scale = 1.0;
   qqrd2e = force->qqrd2e;
   qsum_qsq();
+  q2_kmax = q2;
 
   // set accuracy (force units) from accuracy_relative or accuracy_absolute
 
@@ -227,26 +228,28 @@ void EwaldElectrode::setup()
 
     bigint natoms = atom->natoms;
     double err;
+    // rms() cutoffs use q2_kmax (q2 at init), not the drifting per-step q2,
+    // so every setup() derives the same kmax as the live run's single setup
     kxmax = 1;
     kymax = 1;
     kzmax = 1;
 
-    err = rms(kxmax, xprd_wire, natoms, q2);
+    err = rms(kxmax, xprd_wire, natoms, q2_kmax);
     while (err > accuracy) {
       kxmax++;
-      err = rms(kxmax, xprd_wire, natoms, q2);
+      err = rms(kxmax, xprd_wire, natoms, q2_kmax);
     }
 
-    err = rms(kymax, yprd_wire, natoms, q2);
+    err = rms(kymax, yprd_wire, natoms, q2_kmax);
     while (err > accuracy) {
       kymax++;
-      err = rms(kymax, yprd_wire, natoms, q2);
+      err = rms(kymax, yprd_wire, natoms, q2_kmax);
     }
 
-    err = rms(kzmax, zprd_slab, natoms, q2);
+    err = rms(kzmax, zprd_slab, natoms, q2_kmax);
     while (err > accuracy) {
       kzmax++;
-      err = rms(kzmax, zprd_slab, natoms, q2);
+      err = rms(kzmax, zprd_slab, natoms, q2_kmax);
     }
 
     kmax = MAX(kxmax, kymax);

@@ -53,6 +53,13 @@ class EwaldElectrode : public Ewald, public ElectrodeKSpace {
  private:
   int eikr_step;
   void update_eikr(bool);
+  // q2 at init(), frozen for all setup() calls: KSpace::qsum_qsq() refreshes
+  // q2 from the current charges at every compute() (electrode charges change
+  // per step), so deriving kmax from q2 in setup() would make the k-vector
+  // count depend on how many solve/setup cycles already ran -- a rerun over
+  // dump snapshots re-enters setup() once per snapshot and would silently
+  // re-derive a different kmax than the live run it replicates
+  double q2_kmax;
 };
 
 }    // namespace LAMMPS_NS
