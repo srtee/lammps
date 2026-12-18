@@ -307,6 +307,24 @@ file, for code developers to track optimization.
 
    fix_modify ID timer on/off
 
+Running with rerun
+""""""""""""""""""
+
+These fixes work with the :doc:`rerun command <rerun>`.  Each dump snapshot is
+processed with a full per-snapshot setup instead of the single setup a live run
+performs: electrode atoms are read at the snapshot positions and the charges are
+re-solved at the snapshot timestep, and no time integration is performed between
+snapshots.  For the matrix-based algorithms (*algo mat_inv* and *algo mat_cg*)
+this means the capacitance or elastance matrix is rebuilt and re-inverted at
+every snapshot, which is the dominant per-snapshot cost for large electrode
+groups; the iterative *algo cg* avoids that cost.  Charges obtained from a rerun
+at a snapshot agree with a live run at the same atomic positions to solver
+tolerance.
+
+The :doc:`atom_modify first <atom_modify>` option is compatible with these
+fixes: no fix state is keyed on atom order, and the electrode-atom-first
+invariant is maintained through atom migration and exchange.
+
 ----------
 
 These fixes compute a global (extensive) scalar, a global (intensive)
