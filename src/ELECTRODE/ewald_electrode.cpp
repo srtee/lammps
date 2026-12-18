@@ -39,10 +39,7 @@ using namespace MathConst;
 
 /* ---------------------------------------------------------------------- */
 
-EwaldElectrode::EwaldElectrode(LAMMPS *lmp) : Ewald(lmp), boundcorr(nullptr)
-{
-  eikr_step = -1;
-}
+EwaldElectrode::EwaldElectrode(LAMMPS *lmp) : Ewald(lmp), boundcorr(nullptr) {}
 
 /* ----------------------------------------------------------------------
    free all memory
@@ -324,7 +321,7 @@ void EwaldElectrode::compute(int eflag, int vflag)
   // return if there are no charges
   if (qsqsum == 0.0) return;
 
-  update_eikr(true);
+  update_eikr();
 
   MPI_Allreduce(sfacrl, sfacrl_all, kcount, MPI_DOUBLE, MPI_SUM, world);
   MPI_Allreduce(sfacim, sfacim_all, kcount, MPI_DOUBLE, MPI_SUM, world);
@@ -893,7 +890,7 @@ void EwaldElectrode::compute_group_group(int /*groupbit_A*/, int /*groupbit_B*/,
 void EwaldElectrode::compute_vector(double *vec, int sensor_grpbit, int source_grpbit,
                                     bool invert_source)
 {
-  update_eikr(false);
+  update_eikr();
 
   const int nlocal = atom->nlocal;
   double *q = atom->q;
@@ -949,7 +946,7 @@ void EwaldElectrode::compute_vector(double *vec, int sensor_grpbit, int source_g
 void EwaldElectrode::compute_vector_corr(double *vec, int sensor_grpbit, int source_grpbit,
                                          bool invert_source)
 {
-  update_eikr(false);
+  update_eikr();
   boundcorr->vector_corr(vec, sensor_grpbit, source_grpbit, invert_source);
 }
 
@@ -961,7 +958,7 @@ void EwaldElectrode::compute_vector_corr(double *vec, int sensor_grpbit, int sou
 
 void EwaldElectrode::compute_matrix(bigint *imat, double **matrix, bool /* timer_flag */)
 {
-  update_eikr(false);
+  update_eikr();
   int nlocal = atom->nlocal;
   int nprocs = comm->nprocs;
 
@@ -1130,27 +1127,29 @@ void EwaldElectrode::compute_matrix(bigint *imat, double **matrix, bool /* timer
 
 void EwaldElectrode::compute_matrix_corr(bigint *imat, double **matrix)
 {
-  update_eikr(false);
+  update_eikr();
   boundcorr->matrix_corr(imat, matrix);
 }
 
 /* ---------------------------------------------------------------------- */
 
-void EwaldElectrode::update_eikr(bool enforce_update)
+void EwaldElectrode::update_eikr()
 {
-  if (eikr_step < update->ntimestep || enforce_update) {
-    // extend size of per-atom arrays if necessary
-    if (atom->nmax > nmax) {
-      memory->destroy(ek);
-      memory->destroy3d_offset(cs, -kmax_created);
-      memory->destroy3d_offset(sn, -kmax_created);
-      nmax = atom->nmax;
-      memory->create(ek, nmax, 3, "ewald/electrode:ek");
-      memory->create3d_offset(cs, -kmax, kmax, 3, nmax, "ewald/electrode:cs");
-      memory->create3d_offset(sn, -kmax, kmax, 3, nmax, "ewald/electrode:sn");
-      kmax_created = kmax;
-    }
-    eikr_step = update->ntimestep;
-    eik_dot_r();
+  // extend size of per-atom arrays if necessary
+  if (atom->nmax > nmax) {
+    memory->destroy(ek);
+    memory->destroy3d_offset(cs, -kmax_created);
+    memory->destroy3d_offset(sn, -kmax_created);
+    nmax = atom->nmax;
+    memory->create(ek, nmax, 3, "ewald/electrode:ek");
+    memory->create3d_offset(cs, -kmax, kmax, 3, nmax, "ewald/electrode:cs");
+    memory->create3d_offset(sn, -kmax, kmax, 3, nmax, "ewald/electrode:sn");
+    kmax_created = kmax;
   }
+  // phases are recomputed on every call: a same-timestep re-solve after atom
+  // migration or displacement (displace_atoms + run 0, rerun snapshots) would
+  // otherwise consume per-local-index phases from a stale atom layout -- the
+  // migrated rank's new slots hold uninitialized cs/sn (NaN) and same-step
+  // position changes silently corrupt the matrix and b-vector
+  eik_dot_r();
 }

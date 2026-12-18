@@ -269,7 +269,7 @@ void PPPMElectrode::init()
   compute_gf_denom();
   if (differentiation_flag == 1) compute_sf_precoeff();
   compute_rho_coeff();
-  compute_step = -1;
+  grid_setup = false;
 }
 
 /* ----------------------------------------------------------------------
@@ -558,20 +558,25 @@ void PPPMElectrode::compute(int eflag, int vflag)
 ------------------------------------------------------------------------- */
 void PPPMElectrode::start_compute()
 {
-  if (compute_step < update->ntimestep) {
-    if (compute_step == -1) setup();
-    boxlo = domain->boxlo;
-    // extend size of per-atom arrays if necessary
-    if (atom->nmax > nmax) {
-      memory->destroy(part2grid);
-      nmax = atom->nmax;
-      memory->create(part2grid, nmax, 3, "pppm/electrode:part2grid");
-    }
-    // find grid points for all my particles
-    // map my particle charge onto my local 3d density grid
-    particle_map();
-    compute_step = update->ntimestep;
+  // grid setup on first call; the particle map is rebuilt on every call: a
+  // same-timestep re-solve after atom migration or displacement (displace_atoms
+  // + run 0, rerun snapshots) would otherwise consume a part2grid built from a
+  // stale atom layout -- the migrated rank's new slots hold uninitialized grid
+  // indices.  Density bricks stay consumer-built (make_rho/make_rho_in_brick).
+  if (!grid_setup) {
+    setup();
+    grid_setup = true;
   }
+  boxlo = domain->boxlo;
+  // extend size of per-atom arrays if necessary
+  if (atom->nmax > nmax) {
+    memory->destroy(part2grid);
+    nmax = atom->nmax;
+    memory->create(part2grid, nmax, 3, "pppm/electrode:part2grid");
+  }
+  // find grid points for all my particles
+  // map my particle charge onto my local 3d density grid
+  particle_map();
 }
 
 /* ----------------------------------------------------------------------

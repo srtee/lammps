@@ -51,8 +51,7 @@ class EwaldElectrode : public Ewald, public ElectrodeKSpace {
   void eik_dot_r() override;
 
  private:
-  int eikr_step;
-  void update_eikr(bool);
+  void update_eikr();
   // q2 at init(), frozen for all setup() calls: KSpace::qsum_qsq() refreshes
   // q2 from the current charges at every compute() (electrode charges change
   // per step), so deriving kmax from q2 in setup() would make the k-vector

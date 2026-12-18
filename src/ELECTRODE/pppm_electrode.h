@@ -62,7 +62,10 @@ class PPPMElectrode : public PPPM, public ElectrodeKSpace {
   void compute_gf_ad() override;
 
  private:
-  int compute_step;
+  // first-call sentinel for grid setup; the per-timestep monotone guard it
+  // once fed was removed -- same-timestep re-solves (migration, displace_atoms,
+  // rerun snapshots) need a fresh particle map, not a cached one
+  bool grid_setup;
   int last_source_grpbit;
   bool last_invert_source;
   void start_compute();
