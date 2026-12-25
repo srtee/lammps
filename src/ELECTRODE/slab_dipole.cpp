@@ -98,13 +98,29 @@ void SlabDipole::vector_corr(double *vec, int sensor_grpbit, int source_grpbit, 
   double *q = atom->q;
   int *mask = atom->mask;
   double dipole = 0.;
+  double dipole_r2 = 0.;
+  double qsum = 0.;
   for (int i = 0; i < nlocal; i++) {
-    if (!!(mask[i] & source_grpbit) != invert_source) dipole += q[i] * x[i][2];
+    if (!!(mask[i] & source_grpbit) != invert_source) {
+      dipole += q[i] * x[i][2];
+      dipole_r2 += q[i] * x[i][2] * x[i][2];
+      qsum += q[i];
+    }
   }
   MPI_Allreduce(MPI_IN_PLACE, &dipole, 1, MPI_DOUBLE, MPI_SUM, world);
+  MPI_Allreduce(MPI_IN_PLACE, &dipole_r2, 1, MPI_DOUBLE, MPI_SUM, world);
+  MPI_Allreduce(MPI_IN_PLACE, &qsum, 1, MPI_DOUBLE, MPI_SUM, world);
+  double const zprd_slab = domain->zprd * force->kspace->slab_volfactor;
   dipole *= 4.0 * MY_PI / volume;
+  // complete the gradient of the non-neutral slab correction: beyond the
+  // 2 M_z z_i cross term, the -Q M_r2 and -Q^2 L^2 / 12 energy terms
+  // contribute -M_r2 - Q z_i^2 - Q L^2 / 6 (source-group sums here)
+  double const bcc_const =
+      (2.0 * MY_PI / volume) * (dipole_r2 + qsum * zprd_slab * zprd_slab / 6.0);
+  double const bcc_z2 = (2.0 * MY_PI / volume) * qsum;
   for (int i = 0; i < nlocal; i++) {
-    if (mask[i] & sensor_grpbit) vec[i] += x[i][2] * dipole;
+    if (mask[i] & sensor_grpbit)
+      vec[i] += x[i][2] * dipole - bcc_const - bcc_z2 * x[i][2] * x[i][2];
   }
 }
 
@@ -135,13 +151,19 @@ void SlabDipole::matrix_corr(bigint *imat, double **matrix)
                  displs.data(), MPI_DOUBLE, world);
 
   std::vector<bigint> jmat = gather_jmat(imat);
+  double const zprd_slab = domain->zprd * force->kspace->slab_volfactor;
   const double prefac = MY_4PI / volume;
+  const double bcc_prefac = MY_2PI / volume;
   for (int i = 0; i < nlocal; i++) {
     if (imat[i] < 0) continue;
     for (bigint j = 0; j < ngroup; j++) {
       // full-row scheme: this rank writes only its own rows; the (j,i)
       // entry is written by j's owner
-      double aij = prefac * x[i][2] * nprd_all[j];
+      // M_z^2 curvature plus the -Q M_r2 and -Q^2 L^2 / 12 curvature of
+      // the non-neutral slab correction
+      double aij = prefac * x[i][2] * nprd_all[j] -
+          bcc_prefac *
+              (x[i][2] * x[i][2] + nprd_all[j] * nprd_all[j] + zprd_slab * zprd_slab / 6.0);
       matrix[imat[i]][jmat[j]] += aij;
     }
   }
